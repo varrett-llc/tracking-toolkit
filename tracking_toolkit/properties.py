@@ -1,6 +1,6 @@
 import bpy
 
-from .protocol import default_tracker_names
+from .provider_openxr import default_tracker_names
 from .utils import (
     convert_bones_to_empties,
     convert_empties_to_bones,
@@ -84,7 +84,7 @@ def tracker_nickname_change(self, _):
     self.prev_nickname = new_nickname
 
 
-class XRTrackerNaming(bpy.types.PropertyGroup):
+class TrackerNaming(bpy.types.PropertyGroup):
     role_string: bpy.props.StringProperty()
     prev_nickname: bpy.props.StringProperty()
     nickname: bpy.props.StringProperty(
@@ -120,16 +120,16 @@ def tracker_visible_change(self, _):
         tracker_offset.hide_viewport = self.hidden
 
 
-class XRTracker(bpy.types.PropertyGroup):
+class Tracker(bpy.types.PropertyGroup):
     index: bpy.props.IntProperty(name="Tracker index")
     name: bpy.props.StringProperty(name="Tracker name")
-    naming: bpy.props.PointerProperty(type=XRTrackerNaming)
+    naming: bpy.props.PointerProperty(type=TrackerNaming)
     hidden: bpy.props.BoolProperty(
         name="Hidden in viewport", default=False, update=tracker_visible_change
     )
 
 
-def selected_tracker_change_callback(self: "XRContext", context):
+def selected_tracker_change_callback(self: "TrackingContext", context):
     """
     Select the tracker object in the viewport when the selected tracker changes.
     This does not work with bones.
@@ -148,7 +148,7 @@ def selected_tracker_change_callback(self: "XRContext", context):
     context.view_layer.objects.active = obj
 
 
-def use_bones_change_callback(self: "XRContext", _):
+def use_bones_change_callback(self: "TrackingContext", _):
     # Convert empties to bones.
     if self.use_bones:
         convert_empties_to_bones()
@@ -168,14 +168,14 @@ def get_timer_items():
     ]
 
 
-class XRState(bpy.types.PropertyGroup):
+class TrackingState(bpy.types.PropertyGroup):
     recording: bpy.props.BoolProperty(name="OpenXR recording", default=False)
     countdown: bpy.props.IntProperty(name="Countdown value")
     runtime: bpy.props.StringProperty(name="OpenXR runtime name", default="Unknown")
     modal_running: bpy.props.BoolProperty(name="Preview modal running", default=False)
 
 
-class XRContext(bpy.types.PropertyGroup):
+class TrackingContext(bpy.types.PropertyGroup):
     use_bones: bpy.props.BoolProperty(
         name="Use Bone References", default=True, update=use_bones_change_callback
     )
@@ -183,7 +183,7 @@ class XRContext(bpy.types.PropertyGroup):
     trackers_disabled: (
         bpy.props.BoolProperty()
     )  # Blender version < 5.3 and SteamVR is active.
-    trackers: bpy.props.CollectionProperty(type=XRTracker)
+    trackers: bpy.props.CollectionProperty(type=Tracker)
     selected_tracker: bpy.props.IntProperty(
         name="Selected tracker", default=0, update=selected_tracker_change_callback
     )

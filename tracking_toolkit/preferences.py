@@ -1,6 +1,6 @@
 import bpy
 
-from .protocol import default_tracker_names
+from .provider_openxr import default_tracker_names
 from .utils import reformat_role_string, popup_message
 from .. import __package__ as base_package
 
