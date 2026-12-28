@@ -6,28 +6,28 @@ from pathlib import Path
 from typing import Literal
 
 import bpy
-from mathutils import Vector, Matrix, Quaternion
 from bpy.types import (
     XrActionMapBinding,
     XrActionMapItem,
     XrActionMap,
 )
+from mathutils import Vector, Matrix, Quaternion
 
+from .provider import BaseProvider, PoseData
 from .utils import log
 
 ACTION_SET_NAME = "tracking_toolkit"
 
 
-@dataclass
-class PoseData:
-    pose: Matrix
-    trigger: float
+@dataclass()
+class XRPoseData(PoseData):
+    trigger: float = 0.0
     thumbstick_x: float = 0.0
     thumbstick_y: float = 0.0
-    button_a: bool = False
-    button_b: bool = False
-    button_x: bool = False
-    button_y: bool = False
+    button_a: float = 0.0
+    button_b: float = 0.0
+    button_x: float = 0.0
+    button_y: float = 0.0
 
 
 @dataclass
@@ -436,32 +436,7 @@ def _init_xr(*_):
     log("OpenXR initialized.")
 
 
-def start_xr():
-    context = bpy.context
-    session_state = bpy.context.window_manager.xr_session_state
-
-    log("Starting XR Tracking.")
-
-    if _init_xr not in bpy.app.handlers.xr_session_start_pre:
-        bpy.app.handlers.xr_session_start_pre.append(_init_xr)
-
-    if session_state and session_state.is_running(context):
-        return
-
-    bpy.ops.wm.xr_session_toggle()
-
-    log("Waiting to start...")
-
-
-def is_xr_running() -> bool:
-    context = bpy.context
-    session_state = bpy.context.window_manager.xr_session_state
-    if not session_state:
-        return False
-    return session_state.is_running(context)
-
-
-def tick_xr() -> dict[str, PoseData] | None:
+def _poll() -> dict[str, XRPoseData] | None:
     context = bpy.context
     session_state = bpy.context.window_manager.xr_session_state
     if not session_state:
@@ -511,7 +486,7 @@ def tick_xr() -> dict[str, PoseData] | None:
             context, ACTION_SET_NAME, "button_y", data.action_path
         )[0]
 
-        pose_data = PoseData(
+        pose_data = XRPoseData(
             pose=pose,
             trigger=trigger,
             thumbstick_x=thumbstick_x,
@@ -527,40 +502,109 @@ def tick_xr() -> dict[str, PoseData] | None:
     location = session_state.viewer_pose_location
     rotation = session_state.viewer_pose_rotation
     pose = _create_mat(location, rotation)
-    pose_data = PoseData(
-        pose=pose,
-        trigger=0.0,
-        button_a=False,
-        button_b=False,
-        button_x=False,
-        button_y=False,
-    )
+    pose_data = XRPoseData(pose=pose)
     poses["head"] = pose_data
 
     return poses
 
 
-def stop_xr():
-    if not is_xr_running():
-        return
+class XRProvider(BaseProvider):
+    id = "openxr"
+    label = "OpenXR"
+    _initial_poses = dict()
 
-    if _init_xr in bpy.app.handlers.xr_session_start_pre:
-        bpy.app.handlers.xr_session_start_pre.remove(_init_xr)
+    @property
+    def is_running(self) -> bool:
+        xr_session_state = bpy.context.window_manager.xr_session_state
+        if not xr_session_state:
+            return False
+        return xr_session_state.is_running(bpy.context)
 
-    # Get temp context and stop XR.
-    screen = bpy.context.window.screen
-    area3d = next((area for area in screen.areas if area.type == "VIEW_3D"), None)
-    if area3d:
-        region3d = next(
-            (region for region in area3d.regions if region.type == "WINDOW"), None
-        )
-        with bpy.context.temp_override(
-            window=bpy.context.window, area=area3d, region=region3d
-        ):
-            bpy.ops.wm.xr_session_toggle()
+    def enable(self):
+        log("Starting XR Tracking.")
 
-    log("XR Tracking Stopped.")
+        context = bpy.context
+        session_state = bpy.context.window_manager.xr_session_state
 
+        if _init_xr not in bpy.app.handlers.xr_session_start_pre:
+            bpy.app.handlers.xr_session_start_pre.append(_init_xr)
 
-def get_default_tracker_names():
-    return default_tracker_names
+        if session_state and session_state.is_running(context):
+            return
+
+        self._initial_poses.clear()
+        bpy.ops.wm.xr_session_toggle()
+
+        log("Waiting to start...")
+
+    def disable(self):
+        if not self.is_running:
+            return
+
+        if _init_xr in bpy.app.handlers.xr_session_start_pre:
+            bpy.app.handlers.xr_session_start_pre.remove(_init_xr)
+
+        # Get temp window context and stop XR.
+        screen = bpy.context.window.screen
+        area3d = next((area for area in screen.areas if area.type == "VIEW_3D"), None)
+        if area3d:
+            region3d = next(
+                (region for region in area3d.regions if region.type == "WINDOW"), None
+            )
+            with bpy.context.temp_override(
+                window=bpy.context.window, area=area3d, region=region3d
+            ):
+                bpy.ops.wm.xr_session_toggle()
+
+        log("XR Tracking Stopped.")
+
+    def poll(self) -> dict[str, PoseData] | None:
+        if not self.is_running:
+            return None
+
+        return _poll()
+
+    def active_trackers(self) -> list[str]:
+        """
+        Get connected OpenXR trackers based on movement.
+        """
+
+        active_trackers = []
+
+        poses = self.poll()
+        if not poses:
+            return []
+
+        for role_string in default_tracker_names:
+            if role_string not in poses:
+                continue
+
+            loc = poses[role_string].pose.to_translation().copy()
+            init_loc_ref = self._initial_poses.get(role_string)
+            if not init_loc_ref or init_loc_ref.length == 0:
+                self._initial_poses[role_string] = loc.copy()
+                continue
+            init_loc = init_loc_ref.copy()
+
+            # Head position must be saved for relative tracker position calculation.
+            # Add head even without movement, since it may be static on some headless setups.
+            # If the scene camera moves, movement could be detected in offline trackers because of an update delay.
+            if role_string != "head" and role_string in default_tracker_names:
+                abs_distance = (loc - init_loc).length
+                if abs_distance < 0.05:
+                    continue
+
+                # XR Tracker location is relative to head.
+                if not poses.get("head") or not self._initial_poses.get("head"):
+                    continue
+
+                loc -= poses["head"].pose.to_translation().copy()
+                init_loc -= self._initial_poses["head"]
+
+                rel_distance = (loc - init_loc).length
+                if rel_distance < 0.05:
+                    continue
+
+            active_trackers.append(role_string)
+
+        return active_trackers

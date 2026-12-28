@@ -1,67 +1,47 @@
 import datetime
 from collections import defaultdict
+from dataclasses import asdict, field, fields
 
 import bpy
 import mathutils
 from bpy_extras import anim_utils
 
+from .provider import PoseData
+from .utils import get_providers
 from .preferences import get_preferences, PreferenceInputMapping
-from .protocol import is_xr_running, PoseData
 from .utils import get_context, get_state, log, popup_message
 
 # Shared variables
 data_buffer = []
 armed_triggers = []
-initial_poses = {}
 
 
 def update_tracker_list(poses: dict[str, PoseData]):
-    global initial_poses
-    xr_context = get_context()
-    is_running = is_xr_running()
-
-    if not is_running:
+    if not get_state().modal_running:
         return
+
+    track_context = get_context()
 
     # Check if trackers changed.
     new_trackers = poses.keys()
     current_tracker_roles = [
-        tracker.naming.role_string for tracker in xr_context.trackers
+        tracker.naming.role_string for tracker in track_context.trackers
     ]
     if set(new_trackers) != set(current_tracker_roles):
+        # Get active trackers from all providers.
+        active_trackers = []
+        for provider in get_providers().values():
+            active_trackers.extend(provider.active_trackers())
+
         for i, role_string in enumerate(poses.keys()):
-            # Don't touch existing.
             if role_string in current_tracker_roles:
                 continue
 
-            loc = poses[role_string].pose.to_translation().copy()
-            init_loc_ref = initial_poses.get(role_string)
-            if not init_loc_ref or init_loc_ref.length == 0:
-                initial_poses[role_string] = loc.copy()
+            if role_string not in active_trackers:
                 continue
-            init_loc = init_loc_ref.copy()
-
-            # Head position must be saved for relative tracker position calculation.
-            # Add head even without movement, since it may be static on some headless setups.
-            # If the scene camera moves, movement could be detected in offline trackers because of an update delay.
-            if role_string != "head":
-                abs_distance = (loc - init_loc).length
-                if abs_distance < 0.05:
-                    continue
-
-                # XR Tracker location is relative to head.
-                if not poses.get("head") or not initial_poses.get("head"):
-                    continue
-
-                loc -= poses["head"].pose.to_translation().copy()
-                init_loc -= initial_poses["head"]
-
-                rel_distance = (loc - init_loc).length
-                if rel_distance < 0.05:
-                    continue
 
             # Apply default nicknames to this new tracker.
-            nickname = "unknown"
+            nickname = role_string
             for n in get_preferences().naming:
                 if n.role_string == role_string:
                     nickname = str(n.nickname)
@@ -69,7 +49,7 @@ def update_tracker_list(poses: dict[str, PoseData]):
             log(f"Adding new tracker: {nickname} ({role_string})")
 
             # Set up tracker property data.
-            tracker = xr_context.trackers.add()
+            tracker = track_context.trackers.add()
             tracker.naming.role_string = role_string
             tracker.naming.nickname = nickname
             tracker.naming.prev_nickname = nickname
@@ -83,9 +63,7 @@ def append_buffer(poses: dict[str, PoseData]):
 
 def clear_buffer():
     global data_buffer
-    global initial_poses
     data_buffer.clear()
-    initial_poses.clear()
 
 
 def _get_latest_data() -> dict[str, PoseData] | None:
@@ -114,7 +92,7 @@ def _handle_actions(role_string: str, pose_data: PoseData):
 
     # Check actions.
 
-    xr_state = get_state()
+    track_state = get_state()
     preferences = get_preferences()
     map_: PreferenceInputMapping = preferences.input_mapping
 
@@ -160,7 +138,7 @@ def _handle_actions(role_string: str, pose_data: PoseData):
 
     if _check_input("toggle_capture"):
         bpy.ops.screen.animation_pause()
-        if xr_state.recording:
+        if track_state.recording:
             stop_recording()
         else:
             bpy.context.scene.frame_set(0)
@@ -168,21 +146,21 @@ def _handle_actions(role_string: str, pose_data: PoseData):
 
     # Capture the current pose to the current keyframe.
     if _check_input("single_capture"):
-        if not xr_state.recording:
+        if not track_state.recording:
             global data_buffer
             if len(data_buffer) > 0:
                 _insert_keyframe(data_buffer[-1][1])
 
     if _check_input("frame_forward"):
-        if not xr_state.recording:
+        if not track_state.recording:
             bpy.context.scene.frame_current += 1
 
     if _check_input("frame_backward"):
-        if not xr_state.recording:
+        if not track_state.recording:
             bpy.context.scene.frame_current -= 1
 
     if _check_input("playback"):
-        if not xr_state.recording:
+        if not track_state.recording:
             if bpy.context.screen.is_animation_playing:
                 bpy.ops.screen.animation_pause()
             else:
@@ -192,19 +170,14 @@ def _handle_actions(role_string: str, pose_data: PoseData):
 
 
 def apply_poses(pose_data: dict[str, PoseData]):
-    xr_context = get_context()
+    track_context = get_context()
 
     for role_string in pose_data.keys():
         data = pose_data[role_string]
-        extra_data = {
-            "trigger": data.trigger,
-            "thumbstick_x": data.thumbstick_x,
-            "thumbstick_y": data.thumbstick_y,
-            "button_a": data.button_a,
-            "button_b": data.button_b,
-            "button_x": data.button_x,
-            "button_y": data.button_y,
-        }
+
+        # Convert all subclass fields to dict.
+        extra_data = asdict(data)
+        del extra_data["pose"]
 
         _handle_actions(role_string, data)
 
@@ -213,7 +186,7 @@ def apply_poses(pose_data: dict[str, PoseData]):
             return
 
         # Apply bone transforms.
-        if xr_context.use_bones:
+        if track_context.use_bones:
             armature = bpy.data.objects.get("XR Trackers")
             if not armature:
                 return
@@ -281,7 +254,7 @@ def _create_action(obj: bpy.types.Object, action_name: str):
 def _insert_keyframe(pose_data: dict[str, PoseData]):
     """Insert a single keyframe on the timeline."""
 
-    xr_context = get_context()
+    track_context = get_context()
 
     for name, data in pose_data.items():
         # Get the tracker.
@@ -297,7 +270,7 @@ def _insert_keyframe(pose_data: dict[str, PoseData]):
         nickname = tracker_object.naming.nickname
 
         obj = None
-        if xr_context.use_bones:
+        if track_context.use_bones:
             arm = bpy.data.objects.get("XR Trackers")
             if not arm:
                 popup_message("Could not find armature. Data was not applied.")
@@ -328,7 +301,7 @@ def _insert_keyframe(pose_data: dict[str, PoseData]):
 
 
 def _insert_action(relative_time: bool = False):
-    xr_context = get_context()
+    track_context = get_context()
     preferences = get_preferences()
 
     global data_buffer
@@ -450,17 +423,9 @@ def _insert_action(relative_time: bool = False):
 
             # Add controller inputs.
             if tracker_object.naming.role_string in ["left_hand", "right_hand"]:
-                data["extras"].append(
-                    {
-                        "trigger": prev_pose_data.trigger,
-                        "thumbstick_x": prev_pose_data.thumbstick_x,
-                        "thumbstick_y": prev_pose_data.thumbstick_y,
-                        "button_a": prev_pose_data.button_a,
-                        "button_b": prev_pose_data.button_b,
-                        "button_x": prev_pose_data.button_x,
-                        "button_y": prev_pose_data.button_y,
-                    }
-                )
+                extra_data = asdict(prev_pose_data)
+                del extra_data["pose"]
+                data["extras"].append(extra_data)
 
         # Increment.
         current_time += 1 / record_fps
@@ -499,7 +464,7 @@ def _insert_action(relative_time: bool = False):
         # Create actions.
 
         # When using bones, only one action is created for the entire armature.
-        if xr_context.use_bones:
+        if track_context.use_bones:
             if not action:  # We are in a loop, so ensure it's only created once.
                 arm = bpy.data.objects.get("XR Trackers")
                 if not arm:
@@ -521,7 +486,7 @@ def _insert_action(relative_time: bool = False):
         # Determine the property names for the fcurve channels we will put animation data into.
         # Armature actions are handled a little differently.
         data_path_prefix = ""
-        if xr_context.use_bones:
+        if track_context.use_bones:
             data_path_prefix = f'pose.bones["{nickname}"].'
 
         fcurve_props = [
@@ -531,7 +496,7 @@ def _insert_action(relative_time: bool = False):
         ]
 
         # If using bones, remove the trailing dot (.) since we use bracket indexing for custom properties.
-        if xr_context.use_bones:
+        if track_context.use_bones:
             data_path_prefix = f'pose.bones["{nickname}"]'
 
         # Add extra channels.
@@ -544,7 +509,7 @@ def _insert_action(relative_time: bool = False):
 
         # Make sure custom properties exist.
         for prop_name in extra_sample_map.keys():
-            if xr_context.use_bones:
+            if track_context.use_bones:
                 arm = bpy.data.objects.get("XR Trackers")
                 bone = arm.pose.bones.get(nickname)
                 if not bone:
@@ -595,14 +560,14 @@ def _insert_action(relative_time: bool = False):
     log("Actions inserted.")
 
 
-def _xr_countdown_timer():
-    xr_state = get_state()
+def _countdown_timer():
+    track_state = get_state()
 
-    if not xr_state.recording:
+    if not track_state.recording:
         log("Recording countdown canceled")
         return None
 
-    xr_state.countdown -= 1
+    track_state.countdown -= 1
 
     # Update UI to show status.
     for area in bpy.context.screen.areas:
@@ -610,43 +575,43 @@ def _xr_countdown_timer():
 
     # Clear buffer, so the recorded data starts now.
     # Use < 1 in case it somehow goes negative.
-    if xr_state.countdown < 1:
+    if track_state.countdown < 1:
         log("Recording started.")
         clear_buffer()
         return None
 
-    log(f"Recording starting in {xr_state.countdown}s...")
+    log(f"Recording starting in {track_state.countdown}s...")
     return 1
 
 
 def start_recording():
-    xr_context = get_context()
-    xr_state = get_state()
+    track_context = get_context()
+    track_state = get_state()
 
     # Get timer delay.
-    delay_val = xr_context.timer
+    delay_val = track_context.timer
     if delay_val == "CUSTOM":
-        delay = xr_context.timer_custom
+        delay = track_context.timer_custom
     else:
         delay = int(delay_val)
 
-    xr_state.countdown = (
+    track_state.countdown = (
         delay + 1
     )  # Add one since the value is decremented at the start of the timer.
 
-    if not bpy.app.timers.is_registered(_xr_countdown_timer):
-        bpy.app.timers.register(_xr_countdown_timer)
+    if not bpy.app.timers.is_registered(_countdown_timer):
+        bpy.app.timers.register(_countdown_timer)
 
-    xr_state.recording = True
+    track_state.recording = True
     log("Countdown started.")
 
 
 def stop_recording():
-    xr_state = get_state()
+    track_state = get_state()
 
-    xr_state.recording = False
+    track_state.recording = False
 
-    if xr_state.countdown > 0:
+    if track_state.countdown > 0:
         return  # Recording was probably canceled.
 
     _insert_action()

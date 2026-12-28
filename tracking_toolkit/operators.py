@@ -1,11 +1,6 @@
 import bpy
 
-from .protocol import (
-    tick_xr,
-    start_xr,
-    stop_xr,
-    is_xr_running,
-)
+from .provider_openxr import XRProvider
 from .tracking import (
     start_recording,
     stop_recording,
@@ -21,21 +16,24 @@ from .utils import (
     log,
     get_state,
     get_context,
+    get_providers,
 )
+
+xr_provider: XRProvider = None
 
 
 class ToggleRecordOperator(bpy.types.Operator):
     bl_idname = "id.toggle_recording"
-    bl_label = "Toggle OpenXR recording"
+    bl_label = "Toggle tracker recording"
 
     def execute(self, context):
-        xr_state = get_state()
+        track_state = get_state()
 
         # Double check state, though this should have been checked before
-        if not is_xr_running():
+        if not (xr_provider and xr_provider.is_running):
             return {"FINISHED"}
 
-        if xr_state.recording:
+        if track_state.recording:
             stop_recording()
         else:
             if len(get_context().trackers) == 0:
@@ -55,22 +53,29 @@ class ToggleRecordOperator(bpy.types.Operator):
 
 class ToggleActiveOperator(bpy.types.Operator):
     bl_idname = "id.toggle_active"
-    bl_label = "Toggle OpenXR's tracking state"
+    bl_label = "Toggle the OpenXR tracking state"
 
     def execute(self, context):
-        xr_state = get_state()
+        global xr_provider
+        track_state = get_state()
 
-        if is_xr_running():
+        if xr_provider and xr_provider.is_running:
             log("Stopping XR.")
-            xr_state.modal_running = False
-        elif xr_state.modal_running:
-            log("Stopping XR.")
-            xr_state.modal_running = False
+
+            # __del__ deregisters the provider.
+            xr_provider.disable()
+            xr_provider = None
+
+            track_state.modal_running = False
         else:
             log("Starting XR.")
-            xr_state.modal_running = True
-            bpy.ops.id.xr_preview_modal("INVOKE_DEFAULT")
 
+            # __init__ registers the provider.
+            xr_provider = XRProvider()
+            xr_provider.enable()
+
+            track_state.modal_running = True
+            bpy.ops.id.tracking_preview_modal("INVOKE_DEFAULT")
         return {"FINISHED"}
 
 
@@ -90,15 +95,14 @@ class CreateRefsOperator(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class XRPreviewModalOperator(bpy.types.Operator):
-    bl_idname = "id.xr_preview_modal"
-    bl_label = "XR Realtime Preview"
+class TrackingPreviewModalOperator(bpy.types.Operator):
+    bl_idname = "id.tracking_preview_modal"
+    bl_label = "Tracking Realtime Preview"
 
     _timer = None
 
     def _start_preview(self, context):
         clear_buffer()
-        start_xr()
 
         # Create an event timer to keep the modal running.
         self._timer = context.window_manager.event_timer_add(
@@ -108,7 +112,6 @@ class XRPreviewModalOperator(bpy.types.Operator):
         log("Realtime preview started.")
 
     def _stop_preview(self, context):
-        stop_xr()
         clear_buffer()
         get_state().recording = False
 
@@ -124,22 +127,19 @@ class XRPreviewModalOperator(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def modal(self, context, event):
-        xr_state = get_state()
+        track_state = get_state()
 
-        # XR was stopped somewhere else.
-        if not is_xr_running():
-            xr_state.modal_running = False
-
-        if not xr_state.modal_running:
+        if not track_state.modal_running:
             self._stop_preview(context)
             return {"CANCELLED"}
 
         if event.type == "TIMER":
-            poses = tick_xr()
-            if poses:
-                update_tracker_list(poses)
-                apply_poses(poses)
-                append_buffer(poses)
+            for name, provider in get_providers().items():
+                poses = provider.poll()
+                if poses:
+                    update_tracker_list(poses)
+                    apply_poses(poses)
+                    append_buffer(poses)
 
             return {"RUNNING_MODAL"}
 

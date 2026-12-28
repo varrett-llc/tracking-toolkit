@@ -5,21 +5,30 @@ import bpy
 from bpy_extras import anim_utils
 from mathutils import Vector
 
+from .provider import BaseProvider
 
-def get_context() -> "XRContext":
+
+def get_providers() -> dict[str, BaseProvider]:
     """
-    Get the shared XRContext properties instance.
+    Get reference to tracking data providers.
+    """
+    return bpy.context.window_manager.TrackProviders or dict()
+
+
+def get_context() -> "TrackContext":
+    """
+    Get the shared TrackContext properties instance.
     """
     # noinspection PyUnresolvedReferences
-    return bpy.context.scene.XRContext
+    return bpy.context.scene.TrackContext
 
 
-def get_state() -> "XRState":
+def get_state() -> "TrackState":
     """
-    Get temporary XRState properties instance.
+    Get temporary TrackState properties instance.
     """
     # noinspection PyUnresolvedReferences
-    return bpy.context.window_manager.XRState
+    return bpy.context.window_manager.TrackState
 
 
 def popup_message(message: str, title: str = "Error", icon: str = "ERROR"):
@@ -58,10 +67,10 @@ def check_refs() -> bool:
     Check if references exist for all trackers.
     """
 
-    xr_context = get_context()
+    track_context = get_context()
 
     # Check for armature or empty root.
-    if xr_context.use_bones:
+    if track_context.use_bones:
         root = bpy.data.objects.get("XR Trackers")
 
     else:
@@ -70,8 +79,8 @@ def check_refs() -> bool:
     if not root:
         return False
 
-    for tracker in xr_context.trackers:
-        if xr_context.use_bones:
+    for tracker in track_context.trackers:
+        if track_context.use_bones:
             bone = root.pose.bones.get(tracker.naming.nickname)
             if not bone:
                 return False
@@ -240,7 +249,7 @@ def ensure_empty(name):
 def create_bone_references():
     log("Creating bone references.")
 
-    xr_context = get_context()
+    track_context = get_context()
 
     with TempModeContext("OBJECT"):
         # Ensure the armature exists.
@@ -255,7 +264,7 @@ def create_bone_references():
         ensure_bone(arm, "root", small=True)
 
         # Create bones for each tracker.
-        for tracker in xr_context.trackers:
+        for tracker in track_context.trackers:
             role_string = tracker.naming.role_string
             nickname = tracker.naming.nickname
 
@@ -295,7 +304,7 @@ def create_bone_references():
 def create_empty_references():
     log("Creating empty references.")
 
-    xr_context = get_context()
+    track_context = get_context()
 
     with TempModeContext("OBJECT"):
         # Create root
@@ -310,7 +319,7 @@ def create_empty_references():
         root_empty.empty_display_size = 0.1
 
         # Create empties for each tracker.
-        for tracker in xr_context.trackers:
+        for tracker in track_context.trackers:
             role_string = tracker.naming.role_string
             nickname = tracker.naming.nickname
 
@@ -332,7 +341,7 @@ def convert_bones_to_empties():
     """
     log("Converting bones to empties.")
 
-    xr_context = get_context()
+    track_context = get_context()
 
     arm = bpy.data.objects.get("XR Trackers")
     if not arm:
@@ -367,7 +376,7 @@ def convert_bones_to_empties():
             actions_to_process.append(strip.action)
 
     for i, arm_action in enumerate(actions_to_process):
-        for tracker in xr_context.trackers:
+        for tracker in track_context.trackers:
             nickname = tracker.naming.nickname
 
             bone = arm.pose.bones.get(nickname)
@@ -457,7 +466,7 @@ def convert_empties_to_bones():
     """
     log("Converting empties to bones.")
 
-    xr_context = get_context()
+    track_context = get_context()
 
     root = bpy.data.objects.get("XR Root")
     if not root:
@@ -474,7 +483,7 @@ def convert_empties_to_bones():
 
     arm.animation_data_create()
 
-    for tracker in xr_context.trackers:
+    for tracker in track_context.trackers:
         nickname = tracker.naming.nickname
 
         empty = bpy.data.objects.get(nickname)

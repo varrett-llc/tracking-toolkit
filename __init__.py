@@ -9,14 +9,16 @@ from .tracking_toolkit import (
     ui,
     utils,
     tracking,
-    protocol,
+    provider,
+    provider_openxr,
 )
 
 if _needs_reload:
     import importlib
 
     utils = importlib.reload(utils)
-    protocol = importlib.reload(protocol)
+    provider = importlib.reload(provider)
+    provider_xr = importlib.reload(provider_openxr)
     properties = importlib.reload(properties)
     preferences = importlib.reload(preferences)
     ui = importlib.reload(ui)
@@ -32,8 +34,8 @@ def scene_update_callback(scene, _):
     When a tracker object is selected in the scene, make it active in the list too.
     This does not work with bones.
     """
-    xr_context = tracking.get_context()
-    if xr_context.use_bones:
+    track_context = tracking.get_context()
+    if track_context.use_bones:
         return
 
     selected = [obj for obj in scene.objects if obj.select_get()]
@@ -41,20 +43,20 @@ def scene_update_callback(scene, _):
         return
 
     active = selected[-1]
-    for tracker in xr_context.trackers:
+    for tracker in track_context.trackers:
         if tracker.naming.role_string == active.get("role_string"):
-            if xr_context.selected_tracker != tracker.index:
-                xr_context["selected_tracker"] = tracker.index
+            if track_context.selected_tracker != tracker.index:
+                track_context["selected_tracker"] = tracker.index
 
 
 def register():
     print("Loading Tracking Toolkit...")
 
     # Props
-    bpy.utils.register_class(properties.XRState)
-    bpy.utils.register_class(properties.XRTrackerNaming)
-    bpy.utils.register_class(properties.XRTracker)
-    bpy.utils.register_class(properties.XRContext)
+    bpy.utils.register_class(properties.TrackingState)
+    bpy.utils.register_class(properties.TrackerNaming)
+    bpy.utils.register_class(properties.Tracker)
+    bpy.utils.register_class(properties.TrackingContext)
 
     # Prefs
     bpy.utils.register_class(preferences.PreferenceNaming)
@@ -64,14 +66,19 @@ def register():
     preferences.initialize_preferences()
 
     # Operators
-    bpy.utils.register_class(operators.XRPreviewModalOperator)
+    bpy.utils.register_class(operators.TrackingPreviewModalOperator)
     bpy.utils.register_class(operators.ToggleActiveOperator)
     bpy.utils.register_class(operators.CreateRefsOperator)
     bpy.utils.register_class(operators.ToggleRecordOperator)
 
     # Contexts
-    bpy.types.WindowManager.XRState = bpy.props.PointerProperty(type=properties.XRState)
-    bpy.types.Scene.XRContext = bpy.props.PointerProperty(type=properties.XRContext)
+    bpy.types.WindowManager.TrackProviders = dict()
+    bpy.types.WindowManager.TrackState = bpy.props.PointerProperty(
+        type=properties.TrackingState
+    )
+    bpy.types.Scene.TrackContext = bpy.props.PointerProperty(
+        type=properties.TrackingContext
+    )
 
     # UI
     bpy.utils.register_class(ui.PANEL_UL_TrackerList)
@@ -94,14 +101,15 @@ def unregister():
     bpy.utils.unregister_class(ui.PANEL_UL_TrackerList)
 
     # Contexts
-    del bpy.types.Scene.XRContext
-    del bpy.types.WindowManager.XRState
+    del bpy.types.Scene.TrackContext
+    del bpy.types.WindowManager.TrackState
+    del bpy.types.WindowManager.TrackProviders
 
     # Classes
     bpy.utils.unregister_class(operators.ToggleRecordOperator)
     bpy.utils.unregister_class(operators.CreateRefsOperator)
     bpy.utils.unregister_class(operators.ToggleActiveOperator)
-    bpy.utils.unregister_class(operators.XRPreviewModalOperator)
+    bpy.utils.unregister_class(operators.TrackingPreviewModalOperator)
 
     # Prefs
     bpy.utils.unregister_class(preferences.Preferences)
@@ -110,10 +118,10 @@ def unregister():
     bpy.utils.unregister_class(preferences.PreferenceNaming)
 
     # Props
-    bpy.utils.unregister_class(properties.XRContext)
-    bpy.utils.unregister_class(properties.XRTracker)
-    bpy.utils.unregister_class(properties.XRTrackerNaming)
-    bpy.utils.unregister_class(properties.XRState)
+    bpy.utils.unregister_class(properties.TrackingContext)
+    bpy.utils.unregister_class(properties.Tracker)
+    bpy.utils.unregister_class(properties.TrackerNaming)
+    bpy.utils.unregister_class(properties.TrackingState)
 
     # Handlers
     if scene_update_callback in bpy.app.handlers.depsgraph_update_post:

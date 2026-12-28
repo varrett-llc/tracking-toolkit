@@ -1,8 +1,7 @@
 import bpy
-from bl_ui.space_view3d_toolbar import View3DPanel
 
+from .utils import get_providers
 from .operators import ToggleActiveOperator, CreateRefsOperator, ToggleRecordOperator
-from .protocol import is_xr_running
 from .utils import get_context, get_state
 
 
@@ -44,9 +43,9 @@ class RecorderPanel(TTKPanel, bpy.types.Panel):
     def draw(self, context: bpy.types.Context):
         layout = self.layout
 
-        xr_context = get_context()
-        xr_state = get_state()
-        is_running = is_xr_running()
+        track_context = get_context()
+        track_state = get_state()
+        is_running = any([provider.is_running for provider in get_providers().values()])
 
         # Toggle active button
         # It's super annoying to have Blender not save the state of this button on save, so we just label it funny
@@ -60,25 +59,25 @@ class RecorderPanel(TTKPanel, bpy.types.Panel):
         layout.template_list(
             "PANEL_UL_TrackerList",
             "",
-            xr_context,
+            track_context,
             "trackers",
-            xr_context,
+            track_context,
             "selected_tracker",
-            rows=len(xr_context.trackers),
+            rows=len(track_context.trackers),
             type="DEFAULT",
         )
 
         # If less than 2 trackers, warn.
         # Require more than 1, because sometimes the HMD will appear even if nothing is connected.
-        if len(xr_context.trackers) <= 1:
+        if len(track_context.trackers) <= 1:
             layout.label(text="Headset must be awake to find trackers.")
 
-        if xr_context.trackers_disabled:
+        if track_context.trackers_disabled:
             layout.label(text="Vive trackers unsupported in Blender <5.3")
 
         # SteamVR specific warnings.
         # Use startswith because SteamVR sometimes appends additional text.
-        if xr_state.runtime.startswith("SteamVR/OpenXR"):
+        if track_state.runtime.startswith("SteamVR/OpenXR"):
             # Some users will just be using trackers and not wearing the headset.
             # If this happens, the XR state won't become XR_FOCUSED, and we won't get data.
             # In the future, we could somehow check if it's disabled based on tracker movement.
@@ -88,7 +87,7 @@ class RecorderPanel(TTKPanel, bpy.types.Panel):
 
         # Create empties
         layout.prop(
-            data=xr_context, property="use_bones", text="Use Bones For Trackers"
+            data=track_context, property="use_bones", text="Use Bones For Trackers"
         )
         layout.operator(CreateRefsOperator.bl_idname, text="Create References")
 
@@ -99,26 +98,26 @@ class RecorderPanel(TTKPanel, bpy.types.Panel):
         # Recording
         layout.label(text="Recording")
 
-        is_delaying = xr_state.countdown > 0
+        is_delaying = track_state.countdown > 0
 
         # Make button big
         record_btn_row = layout.row()
         record_btn_row.scale_y = 2
-        record_btn_row.alert = xr_state.recording and not is_delaying
+        record_btn_row.alert = track_state.recording and not is_delaying
 
         start_record_label = "Start Recording"
         stop_record_label = "Stop Recording"
         active_record_label = (
-            stop_record_label if xr_state.recording else start_record_label
+            stop_record_label if track_state.recording else start_record_label
         )
 
-        if xr_state.recording and is_delaying:
-            active_record_label = f"Starting in {xr_state.countdown}s..."
+        if track_state.recording and is_delaying:
+            active_record_label = f"Starting in {track_state.countdown}s..."
 
         start_record_icon = "RECORD_OFF"
         stop_record_icon = "RECORD_ON"
         active_record_icon = (
-            stop_record_icon if xr_state.recording else start_record_icon
+            stop_record_icon if track_state.recording else start_record_icon
         )
 
         record_btn_row.operator(
@@ -128,9 +127,9 @@ class RecorderPanel(TTKPanel, bpy.types.Panel):
             depress=True,
         )
 
-        layout.prop(data=xr_context, property="timer", text="Delay")
-        if xr_context.timer == "CUSTOM":
-            layout.prop(data=xr_context, property="timer_custom", text="Seconds")
+        layout.prop(data=track_context, property="timer", text="Delay")
+        if track_context.timer == "CUSTOM":
+            layout.prop(data=track_context, property="timer_custom", text="Seconds")
 
 
 class SessionSettingsPanel(TTKPanel, bpy.types.Panel):
