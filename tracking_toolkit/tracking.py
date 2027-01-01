@@ -6,6 +6,7 @@ import bpy
 import mathutils
 from bpy_extras import anim_utils
 
+from .provider_openxr import XRPoseData
 from .provider import PoseData
 from .utils import get_providers
 from .preferences import get_preferences, PreferenceInputMapping
@@ -78,6 +79,9 @@ def _handle_actions(role_string: str, pose_data: PoseData):
     """
     Handle the events triggered by actions. The mapping is stored in the preferences menu.
     """
+
+    if not isinstance(pose_data, XRPoseData):
+        return
 
     # Calculate leaped values.
 
